@@ -80,13 +80,15 @@ pub enum Protector {
     Password,
     RecoveryPassword,
     RecoveryKey,
+    TpmAndPin,
 }
 
 impl Protector {
-    pub const ALL: [Protector; 3] = [
+    pub const ALL: [Protector; 4] = [
         Protector::Password,
         Protector::RecoveryPassword,
         Protector::RecoveryKey,
+        Protector::TpmAndPin,
     ];
 
     pub fn label(self) -> &'static str {
@@ -94,10 +96,12 @@ impl Protector {
             Protector::Password => "Password",
             Protector::RecoveryPassword => "Recovery Password",
             Protector::RecoveryKey => "Recovery Key",
+            Protector::TpmAndPin => "TPM and PIN",
         }
     }
 
     /// `manage-bde` switch for the given operation.
+    /// Returns an empty string when the protector cannot be used with `op`.
     pub fn cmd_token(self, op: ProtectionOp) -> &'static str {
         match (self, op) {
             (Protector::Password, ProtectionOp::Enable) => "-password",
@@ -106,10 +110,13 @@ impl Protector {
             (Protector::RecoveryPassword, ProtectionOp::Unlock) => "-RecoveryPassword",
             (Protector::RecoveryKey, ProtectionOp::Enable) => "-recoverykey",
             (Protector::RecoveryKey, ProtectionOp::Unlock) => "-RecoveryKey",
+            (Protector::TpmAndPin, ProtectionOp::Enable) => "-tpmandpin",
+            (Protector::TpmAndPin, ProtectionOp::Unlock) => "",
         }
     }
 
     /// PowerShell parameter for the given operation.
+    /// Returns an empty string when the protector cannot be used with `op`.
     pub fn ps_token(self, op: ProtectionOp) -> &'static str {
         match (self, op) {
             (Protector::Password, ProtectionOp::Enable) => "-PasswordProtector",
@@ -118,6 +125,8 @@ impl Protector {
             (Protector::RecoveryPassword, ProtectionOp::Unlock) => "-RecoveryPassword",
             (Protector::RecoveryKey, ProtectionOp::Enable) => "-RecoveryKeyProtector",
             (Protector::RecoveryKey, ProtectionOp::Unlock) => "-RecoveryKeyPath",
+            (Protector::TpmAndPin, ProtectionOp::Enable) => "-TpmAndPinProtector",
+            (Protector::TpmAndPin, ProtectionOp::Unlock) => "",
         }
     }
 
@@ -126,11 +135,17 @@ impl Protector {
         self == Protector::RecoveryKey
     }
 
+    /// TPM and PIN protects the OS volume at boot; it is not an unlock credential.
+    pub fn supports_unlock(self) -> bool {
+        self != Protector::TpmAndPin
+    }
+
     pub fn tooltip(self) -> &'static str {
         match self {
             Protector::Password => "Uses a normal password.",
             Protector::RecoveryPassword => "Uses a generated 48-digit recovery password.",
             Protector::RecoveryKey => "Uses an external .BEK file stored in a folder.",
+            Protector::TpmAndPin => "Uses the TPM plus a user-supplied PIN; OS volumes only.",
         }
     }
 }
@@ -188,5 +203,22 @@ mod tests {
             Protector::RecoveryKey.ps_token(ProtectionOp::Unlock),
             "-RecoveryKeyPath"
         );
+    }
+
+    #[test]
+    fn tpm_and_pin_is_last_and_only_usable_for_enable() {
+        assert_eq!(Protector::ALL.last(), Some(&Protector::TpmAndPin));
+        assert_eq!(Protector::TpmAndPin.label(), "TPM and PIN");
+        assert_eq!(
+            Protector::TpmAndPin.cmd_token(ProtectionOp::Enable),
+            "-tpmandpin"
+        );
+        assert_eq!(
+            Protector::TpmAndPin.ps_token(ProtectionOp::Enable),
+            "-TpmAndPinProtector"
+        );
+        assert_eq!(Protector::TpmAndPin.cmd_token(ProtectionOp::Unlock), "");
+        assert_eq!(Protector::TpmAndPin.ps_token(ProtectionOp::Unlock), "");
+        assert!(!Protector::TpmAndPin.supports_unlock());
     }
 }

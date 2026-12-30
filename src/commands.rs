@@ -27,10 +27,12 @@ pub enum Action {
     EnableAutoUnlock,
     DisableAutoUnlock,
     ClearAutoUnlockKeys,
+    SuspendBitLocker,
+    ResumeBitLocker,
 }
 
 impl Action {
-    pub const ALL: [Action; 13] = [
+    pub const ALL: [Action; 15] = [
         Action::GeneralStatus,
         Action::UnitStatus,
         Action::ListProtectors,
@@ -44,6 +46,8 @@ impl Action {
         Action::EnableAutoUnlock,
         Action::DisableAutoUnlock,
         Action::ClearAutoUnlockKeys,
+        Action::SuspendBitLocker,
+        Action::ResumeBitLocker,
     ];
 
     /// Button label, matching the original WinForms captions.
@@ -62,6 +66,8 @@ impl Action {
             Action::EnableAutoUnlock => "Enable Auto Unlock",
             Action::DisableAutoUnlock => "Disable Auto Unlock",
             Action::ClearAutoUnlockKeys => "Clear Saved Keys",
+            Action::SuspendBitLocker => "Suspend BitLocker",
+            Action::ResumeBitLocker => "Resume BitLocker",
         }
     }
 
@@ -140,8 +146,7 @@ pub fn generate(action: Action, i: &Inputs<'_>) -> Output {
     match action {
         Action::GeneralStatus => Output::new(
             "manage-bde -status",
-            "Get-BitLockerVolume\n\n\
-             Get-BitLockerVolume | select MountPoint,CapacityGB,VolumeStatus,EncryptionMethod,KeyProtector | ft -AutoSize",
+            "Get-BitLockerVolume | ft -AutoSize -wrap",
         ),
 
         Action::UnitStatus => Output::new(
@@ -207,6 +212,16 @@ pub fn generate(action: Action, i: &Inputs<'_>) -> Output {
             format!("manage-bde -autounlock -clearallkeys {unit}"),
             "Clear-BitLockerAutoUnlock",
         ),
+
+        Action::SuspendBitLocker => Output::new(
+            format!("manage-bde -protectors -disable {unit}"),
+            format!("Suspend-BitLocker -MountPoint {unit}"),
+        ),
+
+        Action::ResumeBitLocker => Output::new(
+            format!("manage-bde -protectors -enable {unit}"),
+            format!("Resume-BitLocker -MountPoint {unit}"),
+        ),
     }
 }
 
@@ -233,6 +248,14 @@ fn encrypt(i: &Inputs<'_>, unit: &str) -> Output {
         ps = format!(
             "$pass = Read-Host \"Password\" -AsSecureString\n\
              Enable-BitLocker -MountPoint {} -EncryptionMethod {enc_ps} -PasswordProtector -Password $pass",
+            quoted(unit)
+        );
+    }
+
+    if i.protector == Protector::TpmAndPin {
+        ps = format!(
+            "$pin = Read-Host \"PIN\" -AsSecureString\n\
+             Enable-BitLocker -MountPoint {} -EncryptionMethod {enc_ps} -TpmAndPinProtector -Pin $pin",
             quoted(unit)
         );
     }
@@ -276,12 +299,24 @@ fn add_protector(i: &Inputs<'_>, unit: &str) -> Output {
             "Add-BitLockerKeyProtector -MountPoint {} {prot_ps}",
             quoted(unit)
         ),
+        Protector::TpmAndPin => format!(
+            "$pin = Read-Host \"PIN\" -AsSecureString\n\
+             Add-BitLockerKeyProtector -MountPoint {} -TpmAndPinProtector -Pin $pin",
+            quoted(unit)
+        ),
     };
 
     Output { cmd, ps }
 }
 
 fn unlock(i: &Inputs<'_>, unit: &str) -> Output {
+    if !i.protector.supports_unlock() {
+        return Output::new(
+            "rem TPM and PIN cannot be used to unlock a volume. Choose Password, Recovery Password, or Recovery Key.",
+            "# TPM and PIN cannot be used to unlock a volume. Choose Password, Recovery Password, or Recovery Key.",
+        );
+    }
+
     let prot = i.protector.cmd_token(ProtectionOp::Unlock);
     let prot_ps = i.protector.ps_token(ProtectionOp::Unlock);
 
@@ -308,6 +343,7 @@ fn unlock(i: &Inputs<'_>, unit: &str) -> Output {
             "Unlock-BitLocker -MountPoint {} {prot_ps} <RecoveryPassword Here>",
             quoted(unit)
         ),
+        Protector::TpmAndPin => unreachable!("handled by the supports_unlock guard"),
     };
 
     Output { cmd, ps }

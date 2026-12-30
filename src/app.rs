@@ -85,7 +85,7 @@ pub fn run() -> i32 {
         };
         AdjustWindowRectEx(&mut frame, WS_OVERLAPPEDWINDOW, 1, 0);
 
-        let title = controls::wide("BitLocker Helper");
+        let title = controls::wide(controls::APP_TITLE);
         let hwnd = CreateWindowExW(
             0,
             class_name.as_ptr(),
@@ -105,6 +105,10 @@ pub fn run() -> i32 {
             drop(Box::from_raw(state));
             return 1;
         }
+
+        // Set the caption explicitly as well as at creation, so the window
+        // title is visible even if the shell misses the creation-time title.
+        controls::set_text(hwnd, controls::APP_TITLE);
 
         ShowWindow(hwnd, SW_SHOWMAXIMIZED);
         UpdateWindow(hwnd);
@@ -361,8 +365,10 @@ unsafe fn refresh(hwnd: HWND, state: &mut AppState) {
     let protector_id = controls::get_text(handles.protector_id);
     let repair_output = controls::get_text(handles.repair_output);
 
-    let encryption = Encryption::ALL[controls::combo_index(handles.encryption).min(3)];
-    let protector = Protector::ALL[controls::combo_index(handles.protector).min(2)];
+    let encryption =
+        Encryption::ALL[controls::combo_index(handles.encryption).min(Encryption::ALL.len() - 1)];
+    let protector =
+        Protector::ALL[controls::combo_index(handles.protector).min(Protector::ALL.len() - 1)];
     let used_space_only = controls::is_checked(handles.used_space);
 
     let inputs = Inputs {
@@ -444,6 +450,18 @@ fn warnings(
             "Clear Saved Keys affects the OS volume - set Unit to the OS drive (usually C:)."
                 .to_owned(),
         );
+    }
+
+    if protector == Protector::TpmAndPin {
+        warnings.push(
+            "TPM and PIN can only protect the operating system volume (usually C:).".to_owned(),
+        );
+        if action == Action::UnlockVolume {
+            warnings.push(
+                "TPM and PIN cannot unlock a volume - choose Password, Recovery Password, or Recovery Key."
+                    .to_owned(),
+            );
+        }
     }
 
     if action == Action::RepairVolume && !unit_is_valid(repair_output) {
@@ -658,5 +676,35 @@ mod tests {
     fn repair_output_must_be_a_drive_letter() {
         let warnings = warnings(Action::RepairVolume, "D:", Protector::Password, "", "", "");
         assert!(warnings.iter().any(|w| w.contains("Repair output")));
+    }
+
+    #[test]
+    fn tpm_and_pin_mentions_the_os_volume() {
+        let warnings = warnings(
+            Action::EncryptVolume,
+            "C:",
+            Protector::TpmAndPin,
+            "",
+            "",
+            "X:",
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("operating system volume"))
+        );
+    }
+
+    #[test]
+    fn tpm_and_pin_cannot_be_used_to_unlock() {
+        let warnings = warnings(
+            Action::UnlockVolume,
+            "D:",
+            Protector::TpmAndPin,
+            "",
+            "",
+            "X:",
+        );
+        assert!(warnings.iter().any(|w| w.contains("cannot unlock")));
     }
 }

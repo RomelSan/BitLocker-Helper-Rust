@@ -8,8 +8,8 @@ use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, COLOR_BTNFACE, CreateFontW, DEFAULT_CHARSET,
-    DEFAULT_PITCH, DeleteObject, FF_DONTCARE, FF_MODERN, FIXED_PITCH, FW_NORMAL, GetSysColorBrush,
-    HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS,
+    DEFAULT_PITCH, DeleteObject, FF_DONTCARE, FF_MODERN, FIXED_PITCH, FW_BOLD, FW_NORMAL,
+    GetSysColorBrush, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS,
 };
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
@@ -42,7 +42,7 @@ pub const ID_PROTECTOR_ID: i32 = 106;
 pub const ID_REPAIR_OUTPUT: i32 = 107;
 
 pub const ID_ACTION_FIRST: i32 = 200;
-pub const ID_ACTION_LAST: i32 = ID_ACTION_FIRST + 12;
+pub const ID_ACTION_LAST: i32 = ID_ACTION_FIRST + 14;
 
 pub const ID_CMD_LABEL: i32 = 300;
 pub const ID_CMD_OUT: i32 = 301;
@@ -68,6 +68,7 @@ pub const DEFAULT_ZOOM: f32 = 1.75;
 pub const MIN_ZOOM: f32 = 1.0;
 pub const MAX_ZOOM: f32 = 4.0;
 pub const ZOOM_STEP: f32 = 0.25;
+pub const APP_TITLE: &str = "BitLocker Helper";
 
 /// `Action` ↔ button id, ordered like [`Action::ALL`].
 pub fn id_for_action(action: Action) -> i32 {
@@ -87,6 +88,7 @@ pub fn action_for_id(id: i32) -> Option<Action> {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Handles {
+    pub lbl_title: HWND,
     pub lbl_volume: HWND,
     pub lbl_unit: HWND,
     pub unit: HWND,
@@ -107,7 +109,7 @@ pub struct Handles {
 
     pub lbl_actions: HWND,
     pub group_labels: [HWND; 4],
-    pub actions: [HWND; 13],
+    pub actions: [HWND; 15],
 
     pub cmd_label: HWND,
     pub cmd_out: HWND,
@@ -124,6 +126,7 @@ pub struct Handles {
 impl Default for Handles {
     fn default() -> Self {
         Self {
+            lbl_title: null_mut(),
             lbl_volume: null_mut(),
             lbl_unit: null_mut(),
             unit: null_mut(),
@@ -142,7 +145,7 @@ impl Default for Handles {
             repair_output: null_mut(),
             lbl_actions: null_mut(),
             group_labels: [null_mut(); 4],
-            actions: [null_mut(); 13],
+            actions: [null_mut(); 15],
             cmd_label: null_mut(),
             cmd_out: null_mut(),
             copy_cmd: null_mut(),
@@ -161,6 +164,7 @@ impl Default for Handles {
 #[derive(Clone, Copy, Debug)]
 pub struct Fonts {
     pub ui: HFONT,
+    pub title: HFONT,
     pub mono: HFONT,
 }
 
@@ -168,6 +172,7 @@ impl Default for Fonts {
     fn default() -> Self {
         Self {
             ui: null_mut(),
+            title: null_mut(),
             mono: null_mut(),
         }
     }
@@ -196,6 +201,22 @@ impl Fonts {
                 (DEFAULT_PITCH | FF_DONTCARE) as u32,
                 ui_face.as_ptr(),
             );
+            let title = CreateFontW(
+                height,
+                0,
+                0,
+                0,
+                FW_BOLD as i32,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET as u32,
+                OUT_DEFAULT_PRECIS as u32,
+                CLIP_DEFAULT_PRECIS as u32,
+                CLEARTYPE_QUALITY as u32,
+                (DEFAULT_PITCH | FF_DONTCARE) as u32,
+                ui_face.as_ptr(),
+            );
             let mono = CreateFontW(
                 height,
                 0,
@@ -212,7 +233,7 @@ impl Fonts {
                 (FIXED_PITCH | FF_MODERN) as u32,
                 mono_face.as_ptr(),
             );
-            Self { ui, mono }
+            Self { ui, title, mono }
         }
     }
 
@@ -220,6 +241,9 @@ impl Fonts {
         unsafe {
             if !self.ui.is_null() {
                 DeleteObject(self.ui as HGDIOBJ);
+            }
+            if !self.title.is_null() {
+                DeleteObject(self.title as HGDIOBJ);
             }
             if !self.mono.is_null() {
                 DeleteObject(self.mono as HGDIOBJ);
@@ -449,6 +473,7 @@ pub fn create_all(parent: HWND, fonts: &Fonts) -> Handles {
         });
 
         Handles {
+            lbl_title: label(parent, APP_TITLE, fonts.title),
             lbl_volume: label(parent, "Volume", fonts.ui),
             lbl_unit: label(parent, "Unit", fonts.ui),
             unit: edit(parent, "C:", ID_UNIT, fonts.ui),
@@ -528,6 +553,7 @@ pub fn apply_fonts(handles: &Handles, fonts: &Fonts) {
             set_font(control, fonts.ui);
         }
 
+        set_font(handles.lbl_title, fonts.title);
         set_font(handles.cmd_out, fonts.mono);
         set_font(handles.ps_out, fonts.mono);
     }

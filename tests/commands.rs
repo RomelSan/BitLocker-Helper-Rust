@@ -33,10 +33,7 @@ fn with_protector<'a>(protector: Protector, used_space_only: bool) -> Inputs<'a>
 fn general_status() {
     let out = generate(Action::GeneralStatus, &base());
     assert_eq!(out.cmd, "manage-bde -status");
-    assert_eq!(
-        out.ps,
-        "Get-BitLockerVolume\n\nGet-BitLockerVolume | select MountPoint,CapacityGB,VolumeStatus,EncryptionMethod,KeyProtector | ft -AutoSize"
-    );
+    assert_eq!(out.ps, "Get-BitLockerVolume | ft -AutoSize -wrap");
 }
 
 #[test]
@@ -61,6 +58,20 @@ fn lock_unit() {
     let out = generate(Action::LockVolume, &base());
     assert_eq!(out.cmd, "manage-bde -lock D:");
     assert_eq!(out.ps, "Lock-BitLocker -MountPoint D:");
+}
+
+#[test]
+fn suspend_bitlocker() {
+    let out = generate(Action::SuspendBitLocker, &base());
+    assert_eq!(out.cmd, "manage-bde -protectors -disable D:");
+    assert_eq!(out.ps, "Suspend-BitLocker -MountPoint D:");
+}
+
+#[test]
+fn resume_bitlocker() {
+    let out = generate(Action::ResumeBitLocker, &base());
+    assert_eq!(out.cmd, "manage-bde -protectors -enable D:");
+    assert_eq!(out.ps, "Resume-BitLocker -MountPoint D:");
 }
 
 // ---------------------------------------------------------------- encrypt
@@ -108,6 +119,23 @@ fn encrypt_password_used_space_before_note() {
     assert!(out.cmd.ends_with(" -UsedSpaceOnly"));
     assert!(out.ps.contains("-Password $pass -UsedSpaceOnly"));
     assert!(out.ps.ends_with(PASSWORD_NOTE));
+}
+
+#[test]
+fn encrypt_tpm_and_pin_used_space() {
+    let out = generate(
+        Action::EncryptVolume,
+        &with_protector(Protector::TpmAndPin, true),
+    );
+    assert_eq!(
+        out.cmd,
+        "manage-bde -on D: -EncryptionMethod xts_aes256 -tpmandpin -UsedSpaceOnly"
+    );
+    assert_eq!(
+        out.ps,
+        "$pin = Read-Host \"PIN\" -AsSecureString\nEnable-BitLocker -MountPoint \"D:\" -EncryptionMethod XtsAes256 -TpmAndPinProtector -Pin $pin -UsedSpaceOnly"
+    );
+    assert!(!out.ps.contains(PASSWORD_NOTE));
 }
 
 #[test]
@@ -199,6 +227,19 @@ fn add_password_protector() {
     assert!(out.ps.ends_with(PASSWORD_NOTE));
 }
 
+#[test]
+fn add_tpm_and_pin_protector() {
+    let out = generate(
+        Action::AddProtector,
+        &with_protector(Protector::TpmAndPin, true),
+    );
+    assert_eq!(out.cmd, "manage-bde -protectors -add D: -tpmandpin");
+    assert_eq!(
+        out.ps,
+        "$pin = Read-Host \"PIN\" -AsSecureString\nAdd-BitLockerKeyProtector -MountPoint \"D:\" -TpmAndPinProtector -Pin $pin"
+    );
+}
+
 // ------------------------------------------------------- remove protector
 
 #[test]
@@ -257,6 +298,20 @@ fn unlock_with_password() {
             .contains("Unlock-BitLocker -MountPoint \"D:\" -Password $pass")
     );
     assert!(out.ps.ends_with(PASSWORD_NOTE));
+}
+
+#[test]
+fn unlock_with_tpm_and_pin_is_rejected() {
+    let out = generate(
+        Action::UnlockVolume,
+        &with_protector(Protector::TpmAndPin, true),
+    );
+    assert!(out.cmd.starts_with("rem "));
+    assert!(out.cmd.contains("cannot be used to unlock"));
+    assert!(out.ps.starts_with("# "));
+    assert!(out.ps.contains("cannot be used to unlock"));
+    assert!(!out.cmd.contains("-unlock"));
+    assert!(!out.ps.contains("Unlock-BitLocker"));
 }
 
 // --------------------------------------------------------------- off / repair

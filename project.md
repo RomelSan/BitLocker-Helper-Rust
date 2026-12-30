@@ -46,10 +46,11 @@ The C# original is kept only as behavioural reference. All new work happens in `
 - **Unit** — a drive letter with a colon, e.g. `C:`, `D:`. Not a path, not `C:\`.
 - **Encryption method** — `AES 128`, `AES 256`, `XTS AES 128`, `XTS AES 256`.
   `manage-bde` and PowerShell spell these differently (see §4).
-- **Key protector** — how a volume gets unlocked. The app supports three:
+- **Key protector** — how a volume gets unlocked. The app supports four:
   - *Password* — a user-chosen password.
   - *Recovery Password* — a generated 48-digit numeric password.
   - *Recovery Key* — a `.BEK` file stored in a folder.
+  - *TPM and PIN* — the TPM plus a user-supplied PIN, for the OS volume only.
 - **Used space only** — encrypt only the occupied sectors. Much faster; free space stays
   unencrypted until written. Valid in both CLIs (`-usedspaceonly` / `-UsedSpaceOnly`).
 - **Recovery Key Path** — in every context this app emits, a **directory**, not a file.
@@ -80,7 +81,7 @@ Placeholders used below:
 
 | # | Action | UI label | CMD output | PowerShell output |
 |---|---|---|---|---|
-| 1 | `GeneralStatus` | General Status | `manage-bde -status` | `Get-BitLockerVolume` + blank line + `Get-BitLockerVolume \| select MountPoint,CapacityGB,VolumeStatus,EncryptionMethod,KeyProtector \| ft -AutoSize` |
+| 1 | `GeneralStatus` | General Status | `manage-bde -status` | `Get-BitLockerVolume \| ft -AutoSize -wrap` |
 | 2 | `UnitStatus` | Unit Status | `manage-bde -status {unit}` | `Get-BitLockerVolume -MountPoint {unit}` |
 | 3 | `ListProtectors` | List Protectors | `manage-bde -protectors -get {unit}` | `Get-BitLockerVolume -MountPoint {unit} \| Select-Object -ExpandProperty KeyProtector` |
 | 4 | `LockVolume` | Lock Unit | `manage-bde -lock {unit}` | `Lock-BitLocker -MountPoint {unit}` |
@@ -93,15 +94,14 @@ Placeholders used below:
 | 11 | `EnableAutoUnlock` | Enable Auto Unlock | `manage-bde -autounlock -enable {unit}` | `Enable-BitLockerAutoUnlock -MountPoint {unit}` |
 | 12 | `DisableAutoUnlock` | Disable Auto Unlock | `manage-bde -autounlock -disable {unit}` | `Disable-BitLockerAutoUnlock -MountPoint {unit}` |
 | 13 | `ClearAutoUnlockKeys` | Clear Saved Keys | `manage-bde -autounlock -clearallkeys {unit}` | `Clear-BitLockerAutoUnlock` |
+| 14 | `SuspendBitLocker` | Suspend BitLocker | `manage-bde -protectors -disable {unit}` | `Suspend-BitLocker -MountPoint {unit}` |
+| 15 | `ResumeBitLocker` | Resume BitLocker | `manage-bde -protectors -enable {unit}` | `Resume-BitLocker -MountPoint {unit}` |
 
 Notes:
 
-- #1's PowerShell output is two logical lines separated by one blank line, exactly:
-  ```
-  Get-BitLockerVolume
-
-  Get-BitLockerVolume | select MountPoint,CapacityGB,VolumeStatus,EncryptionMethod,KeyProtector | ft -AutoSize
-  ```
+- #1's PowerShell output is exactly `Get-BitLockerVolume | ft -AutoSize -wrap`.
+- #14/#15 use the `manage-bde -protectors -disable/-enable` switch family for
+  suspend/resume. The optional `-rebootcount` parameter is intentionally not added.
 - #13 clears keys on the **OS volume**; the UI must hint that `{unit}` should be the OS drive.
   `Clear-BitLockerAutoUnlock` takes no arguments (verified against Microsoft docs).
 - `manage-bde` switches are case-insensitive; keep the casing shown here for readability.
@@ -126,10 +126,16 @@ Then apply, in order:
    Enable-BitLocker -MountPoint "{unit}" -EncryptionMethod {enc_ps} -PasswordProtector -Password $pass
    ```
    (`cmd` stays a one-liner; `manage-bde` prompts interactively.)
-3. **Used space only = true** → append ` -UsedSpaceOnly` to the **last command line** of both
+3. **Protector = TPM and PIN** — replace `ps` with the multi-line script:
+   ```
+   $pin = Read-Host "PIN" -AsSecureString
+   Enable-BitLocker -MountPoint "{unit}" -EncryptionMethod {enc_ps} -TpmAndPinProtector -Pin $pin
+   ```
+   (`cmd` stays a one-liner with `-tpmandpin`; `manage-bde` prompts interactively.)
+4. **Used space only = true** → append ` -UsedSpaceOnly` to the **last command line** of both
    `cmd` and `ps`. For the password variant that is the `Enable-BitLocker ...` line, *before*
    the note block.
-4. **Protector = Password** → append the note block (§5) to `ps`.
+5. **Protector = Password** → append the note block (§5) to `ps`.
 
 Worked example (`D:`, XTS AES 256, Password, used-space-only on):
 
@@ -156,6 +162,7 @@ ps  = "Add-BitLockerKeyProtector -MountPoint \"{unit}\" {prot_ps}"
   ps  = "Add-BitLockerKeyProtector -MountPoint \"{unit}\" -RecoveryKeyProtector -RecoveryKeyPath \"{path}\""
   ```
 - **Password** — `ps` becomes the `$pass` preamble + `Add-BitLockerKeyProtector -MountPoint "{unit}" -PasswordProtector -Password $pass` + note block.
+- **TPM and PIN** — `ps` becomes the `$pin` preamble + `Add-BitLockerKeyProtector -MountPoint "{unit}" -TpmAndPinProtector -Pin $pin`.
 - No `UsedSpaceOnly` here.
 
 ### 3.3 `UnlockVolume`
@@ -172,6 +179,8 @@ ps  = "Unlock-BitLocker -MountPoint \"{unit}\" {prot_ps} <RecoveryPassword Here>
   ps  = "Unlock-BitLocker -MountPoint \"{unit}\" -RecoveryKeyPath \"{path}\""
   ```
 - **Password** → `ps` becomes the `$pass` preamble + `Unlock-BitLocker -MountPoint "{unit}" -Password $pass` + note block.
+- **TPM and PIN** — not a valid unlock credential. Emit an explanatory `rem` line for CMD and
+  an explanatory `#` comment for PowerShell, and show a UI warning instead of an invalid command.
 - No `UsedSpaceOnly` here.
 
 ---
@@ -201,9 +210,12 @@ This is the easiest thing to get wrong. `Encrypt`/`Add` use *protector-type* swi
 | Password | `-password` | `-PasswordProtector` | `-Password` | `-Password` |
 | Recovery Password | `-recoverypassword` | `-RecoveryPasswordProtector` | `-RecoveryPassword` | `-RecoveryPassword` |
 | Recovery Key | `-recoverykey` | `-RecoveryKeyProtector` | `-RecoveryKey` | `-RecoveryKeyPath` |
+| TPM and PIN | `-tpmandpin` | `-TpmAndPinProtector` | — (unsupported) | — (unsupported) |
 
 Model this as `Protector::cmd_token(op: ProtectionOp)` / `Protector::ps_token(op: ProtectionOp)`
-with `enum ProtectionOp { Enable, Unlock }`. Never build these strings in UI code.
+with `enum ProtectionOp { Enable, Unlock }`. The token methods return `""` for unsupported
+combinations; `Protector::supports_unlock()` guards the Unlock path. Never build these strings
+in UI code.
 
 ---
 
@@ -218,6 +230,7 @@ Appended verbatim after every PowerShell password script (encrypt, add, unlock):
 
 In Rust, store it as a single `const PASSWORD_NOTE: &str` in `commands.rs`. Do not retype it.
 Keep the odd wording (`Other usage.-`) — it is intentional legacy text.
+This note applies only to the Password protector; TPM and PIN uses `$pin` and does not append it.
 
 ---
 
@@ -245,6 +258,8 @@ Native Win32 controls: `EDIT`, `BUTTON`, `COMBOBOX`, `STATIC`, arranged by a sin
 ┌ BitLocker Helper                                  [_][□][X] ┐
 │ File  Help                                                  │
 ├───────────────────────────────┬─────────────────────────────┤
+│ BitLocker Helper                                            │
+├───────────────────────────────┴─────────────────────────────┤
 │ Volume                        │ CMD              [ Copy ]   │
 │   Unit        [D:]  ok        │ ┌─────────────────────────┐ │
 │   Encryption  [XTS AES 256 ▾] │ │ manage-bde -on D: ...   │ │
@@ -267,7 +282,8 @@ Native Win32 controls: `EDIT`, `BUTTON`, `COMBOBOX`, `STATIC`, arranged by a sin
 │   [Enable Auto Unlock][Disable Auto Unlock]                 │
 │   [Clear Saved Keys]                                        │
 │  Volume                                                     │
-│   [Lock Unit][Turn Off BitLocker]                           │
+│   [Lock Unit][Suspend BitLocker]                            │
+│   [Resume BitLocker][Turn Off BitLocker]                    │
 │   [Repair BitLocker Drive]                                  │
 ├─────────────────────────────────────────────────────────────┤
 │ Showing: Encrypt Unit - preview updates as you type.        │
@@ -279,6 +295,9 @@ Requirements:
 - **Live preview.** Every input notification (`EN_CHANGE`, `CBN_SELCHANGE`,
   `BN_CLICKED`) calls `refresh()`, which regenerates both outputs. The strings are
   never cached, so they cannot go stale (divergence D4).
+- **App title**: the window caption and a bold in-app heading both read
+  `BitLocker Helper`. The heading uses a bold copy of the UI font and scales with zoom.
+- **Protector options** (in order): Password, Recovery Password, Recovery Key, TPM and PIN.
 - **Two read-only multiline `EDIT`s** (CMD, PowerShell) with per-box Copy buttons and a
   "Copy both". Monospace font (Consolas 9pt). CRLF line breaks are inserted by
   `controls::set_multiline`.
@@ -294,12 +313,12 @@ Requirements:
 - **Font size / zoom**: `zoom` multiplies the 9 pt base font (default **1.75** → 15.75 pt),
   range 1.0–4.0 in 0.25 steps. Layout grows more slowly than the text
   (`layout_factor = 0.6 + 0.4*zoom`, i.e. 1.3x at the default) so the window stays usable
-  on 1080p. Changing the zoom recreates both fonts, re-sends `WM_SETFONT` to every control,
+  on 1080p. Changing the zoom recreates all fonts, re-sends `WM_SETFONT` to every control,
   reflows, and grows the window up to the work area (`SPI_GETWORKAREA`).
 - **Startup**: the window is shown with `SW_SHOWMAXIMIZED`. `resize_to_fit` still sets a
   sensible restore size, so un-maximizing gives the fitted window.
 - **Resizable**: two columns; the left column is fixed at 380 × layout factor, the right
-  expands. Minimum client size 860×720 × layout factor. All coordinates derive from
+  expands. Minimum client size 860×760 × layout factor. All coordinates derive from
   `GetDpiForWindow()/96` and the zoom.
 - **Help windows**: modeless child windows of class `BitLockerHelp`, each a read-only
   `EDIT` with the text from `help.rs`. They share the application icon
@@ -337,6 +356,11 @@ The rewrite fixes bugs. Do not "restore fidelity" by reintroducing these.
 - `manage-bde -on ... -UsedSpaceOnly` — valid switch.
 - `Unlock-BitLocker -RecoveryKeyPath "<dir>\"` — valid, takes a folder.
 - `Clear-BitLockerAutoUnlock` with no arguments — valid.
+- `manage-bde -protectors -disable {unit}` / `manage-bde -protectors -enable {unit}` —
+  valid suspend/resume switches (`Suspend-BitLocker` / `Resume-BitLocker` in PowerShell).
+- `manage-bde -on ... -tpmandpin` / `manage-bde -protectors -add ... -tpmandpin` and
+  `-TpmAndPinProtector -Pin $pin` — valid TPM+PIN encryption/add-protector syntax. TPM+PIN is
+  not accepted by `manage-bde -unlock` or `Unlock-BitLocker`.
 - `repair-bde {unit} {out} -Password` — valid (`-Password` prompts).
 - `-encryptionmethod xts_aes256` — works on Win10/11 despite the docs table.
 
@@ -388,7 +412,7 @@ tests/
   in a non-dialog window.
 - **Control ids** are the `hMenu` argument of `CreateWindowExW`; `WM_COMMAND` reads
   `wparam & 0xFFFF` (id) and `(wparam >> 16) & 0xFFFF` (notification).
-- **Action buttons** are ids `200..=212`, ordered exactly like `Action::ALL`; use
+- **Action buttons** are ids `200..=214`, ordered exactly like `Action::ALL`; use
   `controls::id_for_action` / `controls::action_for_id`, never a magic number.
 - **Layout** is data-driven: `layout::layout(hwnd, &Handles, scale)` is called from
   `WM_CREATE` and `WM_SIZE`. Add a control → add a handle field and one `place(...)`
@@ -428,6 +452,7 @@ pub enum Action {
     EncryptVolume, AddProtector, RemoveProtector, UnlockVolume,
     DisableVolume, RepairVolume,
     EnableAutoUnlock, DisableAutoUnlock, ClearAutoUnlockKeys,
+    SuspendBitLocker, ResumeBitLocker,
 }
 
 pub struct Inputs<'a> {
@@ -504,7 +529,7 @@ This project has been built and tested on Windows with:
 
 | | |
 |---|---|
-| rustc / cargo | 1.100.1 |
+| rustc / cargo | 1.101.0 |
 | host toolchain | `stable-x86_64-pc-windows-gnu` |
 | target | `x86_64-pc-windows-gnu` |
 | linker | WinLibs MinGW-w64 GCC 16.2.0 (POSIX/UCRT), `x86_64-w64-mingw32-gcc` |
@@ -660,13 +685,13 @@ genuine link failure is still an error and still fails the build.
 
 `tests/commands.rs` holds golden-string tests, plus unit tests inside
 `commands.rs`, `model.rs`, `app.rs` (warnings) and `help.rs` (paragraph formatting).
-Current status: **39 tests, all passing**.
+Current status: **47 tests, all passing**.
 
 Minimum coverage:
 
 1. Every action in §3 with default inputs (`D:`, XTS AES 256, Recovery Password, used-space on).
-2. `EncryptVolume` × 4 encryption methods × 3 protectors × used-space {on, off} = 24 cases.
-3. `UnlockVolume` × 3 protectors.
+2. `EncryptVolume` × 4 encryption methods × 4 protectors × used-space {on, off} = 32 cases.
+3. `UnlockVolume` × 3 supported protectors, plus TPM and PIN rejected with an explanatory message.
 4. Path normalization: `D:\Secret`, `D:\Secret\`, `D:\Secret/` → identical output.
 5. Password note block appears exactly once, byte-identical to §5.
 6. Regression tests named after the divergences: `d1_clear_keys_includes_drive`,

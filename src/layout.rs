@@ -12,7 +12,7 @@ use crate::controls::{Handles, id_for_action};
 pub const CLIENT_W: i32 = 1000;
 pub const CLIENT_H: i32 = 780;
 pub const MIN_CLIENT_W: i32 = 860;
-pub const MIN_CLIENT_H: i32 = 720;
+pub const MIN_CLIENT_H: i32 = 760;
 
 /// Button groups, rendered 2 per row in this order.
 pub const ACTION_GROUPS: [(&str, &[Action]); 4] = [
@@ -45,6 +45,8 @@ pub const ACTION_GROUPS: [(&str, &[Action]); 4] = [
         "Volume",
         &[
             Action::LockVolume,
+            Action::SuspendBitLocker,
+            Action::ResumeBitLocker,
             Action::DisableVolume,
             Action::RepairVolume,
         ],
@@ -61,6 +63,7 @@ pub fn layout_factor(zoom: f32) -> f32 {
 pub struct Metrics {
     pub margin: i32,
     pub gap: i32,
+    pub title_h: i32,
     pub row: i32,
     pub field_h: i32,
     pub header_h: i32,
@@ -81,6 +84,7 @@ pub fn metrics(scale: f32, zoom: f32) -> Metrics {
     Metrics {
         margin: s(12),
         gap: s(8),
+        title_h: s(26),
         row: s(32),
         field_h: s(24),
         header_h: s(20),
@@ -148,7 +152,16 @@ pub unsafe fn layout(hwnd: HWND, handles: &Handles, scale: f32, zoom: f32) {
 
     // ------------------------------------------------------------ left column
     let x = m.margin;
-    let mut y = m.margin;
+    let content_y = m.margin + m.title_h + m.gap / 2;
+    place(
+        handles.lbl_title,
+        m.margin,
+        m.margin,
+        client_w - 2 * m.margin,
+        m.title_h,
+    );
+
+    let mut y = content_y;
 
     place(handles.lbl_volume, x, y, m.left_w, m.header_h);
     y += m.header_h;
@@ -288,7 +301,7 @@ pub unsafe fn layout(hwnd: HWND, handles: &Handles, scale: f32, zoom: f32) {
     // ----------------------------------------------------------- right column
     let rx = m.margin + m.left_w + m.gap;
     let rw = (client_w - rx - m.margin).max(m.field_w);
-    let mut ry = m.margin;
+    let mut ry = content_y;
 
     place(handles.cmd_label, rx, ry, rw - m.btn_w, m.header_h);
     place(
